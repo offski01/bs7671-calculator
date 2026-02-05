@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>BS 7671 Volt Drop Calculator</title>
+<style>
+  :root { --bg:#f6f8fb; --card:#fff; --ink:#111; --muted:#5b6472; --line:#e6eaf0; }
+  body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial;background:var(--bg);color:var(--ink);}
+  .wrap{max-width:980px;margin:0 auto;padding:18px;}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;box-shadow:0 6px 18px rgba(20,30,60,.06)}
+  h1{font-size:18px;margin:0 0 10px}
+  .grid{display:grid;grid-template-columns:repeat(12,1fr);gap:12px}
+  label{display:block;font-size:13px;color:var(--muted);margin-bottom:6px;font-weight:600}
+  input,select{width:100%;padding:10px;border:1px solid var(--line);border-radius:10px;background:#fff;font-size:15px}
+  .col-12{grid-column:span 12}
+  .col-6{grid-column:span 6}
+  .col-4{grid-column:span 4}
+  .col-3{grid-column:span 3}
+  .pill{display:inline-block;padding:4px 10px;border-radius:999px;border:1px solid var(--line);font-size:12px;color:var(--muted)}
+  .results{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:12px}
+  .kpi{border:1px solid var(--line);border-radius:12px;padding:12px;background:#fff}
+  .kpi .t{font-size:12px;color:var(--muted);font-weight:700}
+  .kpi .v{font-size:22px;font-weight:800;margin-top:4px}
+  .ok{color:#0a7a2f}
+  .bad{color:#b00020}
+  .small{font-size:12px;color:var(--muted);line-height:1.4}
+  button{padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#111;color:#fff;font-weight:700}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  @media (max-width:720px){
+    .col-6,.col-4,.col-3{grid-column:span 12}
+    .results{grid-template-columns:1fr}
+  }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <h1>BS 7671 Volt Drop Calculator (quick design check)</h1>
+        <span class="pill">R &amp; X method (more accurate)</span>
+      </div>
+
+      <div class="grid" style="margin-top:10px">
+        <div class="col-4">
+          <label for="system">System</label>
+          <select id="system">
+            <option value="1ph">1φ (230 V)</option>
+            <option value="3ph">3φ (400 V)</option>
+          </select>
+        </div>
+
+        <div class="col-4">
+          <label for="supplyV">Supply voltage (V)</label>
+          <input id="supplyV" type="number" value="230" step="1" />
+        </div>
+
+        <div class="col-4">
+          <label for="allowPct">Max volt drop (%)</label>
+          <select id="allowPct">
+            <option value="3">3% (typ. lighting)</option>
+            <option value="5" selected>5% (typ. other)</option>
+            <option value="0">Custom…</option>
+          </select>
+        </div>
+
+        <div class="col-4" id="customPctWrap" style="display:none">
+          <label for="customPct">Custom max (%)</label>
+          <input id="customPct" type="number" value="5" step="0.1" />
+        </div>
+
+        <div class="col-4">
+          <label for="currentA">Design current Ib (A)</label>
+          <input id="currentA" type="number" value="32" step="0.1" />
+        </div>
+
+        <div class="col-4">
+          <label for="lengthM">Cable length (m, one-way)</label>
+          <input id="lengthM" type="number" value="25" step="0.1" />
+        </div>
+
+        <div class="col-4">
+          <label for="pf">Power factor (cosφ)</label>
+          <input id="pf" type="number" value="0.95" step="0.01" min="0" max="1" />
+        </div>
+
+        <div class="col-8">
+          <label for="cable">Cable type &amp; size</label>
+          <select id="cable"></select>
+        </div>
+
+        <div class="col-4">
+          <label>Actions</label>
+          <button id="copyLink">Copy shareable link</button>
+        </div>
+
+        <div class="col-12">
+          <div class="results">
+            <div class="kpi">
+              <div class="t">Volt drop (V)</div>
+              <div class="v" id="vdV">—</div>
+            </div>
+            <div class="kpi">
+              <div class="t">Volt drop (%)</div>
+              <div class="v" id="vdPct">—</div>
+            </div>
+            <div class="kpi">
+              <div class="t">Pass / Fail vs limit</div>
+              <div class="v" id="passFail">—</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="col-12 small">
+          <strong>How it’s calculated:</strong>
+          <span id="formulaText"></span>
+          <br><br>
+          <strong>Notes:</strong> Uses typical R &amp; X (Ω/km) values at operating temperature for quick checks.
+          Verify final design against BS 7671 Appendix 4 / manufacturer data and apply correction factors where required.
+          Installation method affects current-carrying capacity (Iz), not volt drop directly—this tool is volt-drop focused.
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+/**
+ * Quick volt-drop dataset (typical values, Ω/km).
+ * You should verify exact figures against Appendix 4 / manufacturer.
+ *
+ * Fields:
+ *  - name
+ *  - R: resistance (Ω/km)
+ *  - X: reactance (Ω/km) (typical multicore)
+ *
+ * These are "good enough" for early-stage design and comparing sizes.
+ */
+const CABLES = [
+  // Copper PVC (70°C) - typical multicore / T&E style approximation
+  { group:"Copper PVC 70°C (e.g., T&E / multicore)", size:"1.0 mm²",  R:18.1, X:0.08 },
+  { group:"Copper PVC 70°C (e.g., T&E / multicore)", size:"1.5 mm²",  R:12.1, X:0.08 },
+  { group:"Copper PVC 70°C (e.g., T&E / multicore)", size:"2.5 mm²",  R:7.41, X:0.08 },
+  { group:"Copper PVC 70°C (e.g., T&E / multicore)", size:"4 mm²",    R:4.61, X:0.08 },
+  { group:"Copper PVC 70°C (e.g., T&E / multicore)", size:"6 mm²",    R:3.08, X:0.08 },
+  { group:"Copper PVC 70°C (e.g., T&E / multicore)", size:"10 mm²",   R:1.83, X:0.08 },
+  { group:"Copper PVC 70°C (e.g., T&E / multicore)", size:"16 mm²",   R:1.15, X:0.08 },
+
+  // Copper XLPE/SWA 90°C - typical multicore
+  { group:"Copper XLPE/SWA 90°C (multicore)", size:"2.5 mm²",  R:7.41, X:0.08 },
+  { group:"Copper XLPE/SWA 90°C (multicore)", size:"4 mm²",    R:4.61, X:0.08 },
+  { group:"Copper XLPE/SWA 90°C (multicore)", size:"6 mm²",    R:3.08, X:0.08 },
+  { group:"Copper XLPE/SWA 90°C (multicore)", size:"10 mm²",   R:1.83, X:0.08 },
+  { group:"Copper XLPE/SWA 90°C (multicore)", size:"16 mm²",   R:1.15, X:0.08 },
+  { group:"Copper XLPE/SWA 90°C (multicore)", size:"25 mm²",   R:0.727, X:0.08 },
+  { group:"Copper XLPE/SWA 90°C (multicore)", size:"35 mm²",   R:0.524, X:0.08 },
+  { group:"Copper XLPE/SWA 90°C (multicore)", size:"50 mm²",   R:0.387, X:0.08 },
+
+  // Fire resistant cable (FP200-type) - varies by manufacturer; use as indicative only
+  { group:"Fire resistant (FP200-type) *indicative*", size:"1.5 mm²",  R:12.1, X:0.08 },
+  { group:"Fire resistant (FP200-type) *indicative*", size:"2.5 mm²",  R:7.41, X:0.08 },
+  { group:"Fire resistant (FP200-type) *indicative*", size:"4 mm²",    R:4.61, X:0.08 },
+  { group:"Fire resistant (FP200-type) *indicative*", size:"6 mm²",    R:3.08, X:0.08 },
+];
+
+const els = {
+  system: document.getElementById('system'),
+  supplyV: document.getElementById('supplyV'),
+  allowPct: document.getElementById('allowPct'),
+  customPctWrap: document.getElementById('customPctWrap'),
+  customPct: document.getElementById('customPct'),
+  currentA: document.getElementById('currentA'),
+  lengthM: document.getElementById('lengthM'),
+  pf: document.getElementById('pf'),
+  cable: document.getElementById('cable'),
+  vdV: document.getElementById('vdV'),
+  vdPct: document.getElementById('vdPct'),
+  passFail: document.getElementById('passFail'),
+  formulaText: document.getElementById('formulaText'),
+  copyLink: document.getElementById('copyLink'),
+};
+
+function buildCableOptions(){
+  const grouped = {};
+  CABLES.forEach((c, idx) => {
+    if(!grouped[c.group]) grouped[c.group]=[];
+    grouped[c.group].push({ ...c, idx });
+  });
+
+  els.cable.innerHTML = '';
+  Object.keys(grouped).forEach(groupName => {
+    const optgroup = document.createElement('optgroup');
+    optgroup.label = groupName;
+    grouped[groupName].forEach(item => {
+      const opt = document.createElement('option');
+      opt.value = item.idx;
+      opt.textContent = `${item.size}  (R=${item.R} Ω/km, X=${item.X} Ω/km)`;
+      optgroup.appendChild(opt);
+    });
+    els.cable.appendChild(optgroup);
+  });
+
+  els.cable.value = "2"; // default 2.5mm² PVC
+}
+
+function setSupplyDefault(){
+  if(els.system.value === '1ph') els.supplyV.value = 230;
+  if(els.system.value === '3ph') els.supplyV.value = 400;
+}
+
+function getAllowPct(){
+  const sel = Number(els.allowPct.value);
+  if(sel === 0) return Number(els.customPct.value || 0);
+  return sel;
+}
+
+function calc(){
+  const sys = els.system.value;
+  const V = Number(els.supplyV.value);
+  const Ib = Number(els.currentA.value);
+  const L = Number(els.lengthM.value); // one-way in metres
+  const cosphi = Math.max(0, Math.min(1, Number(els.pf.value)));
+  const sinphi = Math.sqrt(Math.max(0, 1 - cosphi*cosphi));
+  const allow = getAllowPct();
+
+  const c = CABLES[Number(els.cable.value)];
+  if(!c || !V || !Ib || !L){
+    els.vdV.textContent = "—";
+    els.vdPct.textContent = "—";
+    els.passFail.textContent = "—";
+    return;
+  }
+
+  // Convert Ω/km to Ω/m
+  const Rm = c.R / 1000;
+  const Xm = c.X / 1000;
+
+  // BS-style R&X volt drop:
+  // 1φ: Vd = 2 * L * I * (R cosφ + X sinφ)
+  // 3φ: Vd = √3 * L * I * (R cosφ + X sinφ)
+  const k = (sys === '1ph') ? 2 : Math.sqrt(3);
+  const vd = k * L * Ib * (Rm * cosphi + Xm * sinphi); // volts
+
+  const pct = (vd / V) * 100;
+
+  els.vdV.textContent = vd.toFixed(2);
+  els.vdPct.textContent = pct.toFixed(2) + "%";
+
+  const ok = pct <= allow + 1e-9;
+  els.passFail.textContent = ok ? `PASS (≤ ${allow}%)` : `FAIL (> ${allow}%)`;
+  els.passFail.className = "v " + (ok ? "ok" : "bad");
+
+  els.formulaText.textContent =
+    sys === '1ph'
+      ? `1φ: Vd = 2 × L × Ib × (Rcosφ + Xsinφ)`
+      : `3φ: Vd = √3 × L × Ib × (Rcosφ + Xsinφ)`;
+}
+
+function syncAllowUI(){
+  const isCustom = Number(els.allowPct.value) === 0;
+  els.customPctWrap.style.display = isCustom ? "" : "none";
+}
+
+function applyFromQuery(){
+  const p = new URLSearchParams(location.search);
+  if(p.has('sys')) els.system.value = p.get('sys');
+  setSupplyDefault();
+  if(p.has('V')) els.supplyV.value = p.get('V');
+  if(p.has('Ib')) els.currentA.value = p.get('Ib');
+  if(p.has('L')) els.lengthM.value = p.get('L');
+  if(p.has('pf')) els.pf.value = p.get('pf');
+  if(p.has('c')) els.cable.value = p.get('c');
+
+  if(p.has('allow')){
+    const a = p.get('allow');
+    if(a === "3" || a === "5"){
+      els.allowPct.value = a;
+    } else {
+      els.allowPct.value = "0";
+      els.customPct.value = a;
+    }
+  }
+  syncAllowUI();
+}
+
+function buildShareLink(){
+  const allow = getAllowPct();
+  const u = new URL(location.href);
+  u.searchParams.set('sys', els.system.value);
+  u.searchParams.set('V', els.supplyV.value);
+  u.searchParams.set('Ib', els.currentA.value);
+  u.searchParams.set('L', els.lengthM.value);
+  u.searchParams.set('pf', els.pf.value);
+  u.searchParams.set('c', els.cable.value);
+  u.searchParams.set('allow', String(allow));
+  return u.toString();
+}
+
+async function copyShareLink(){
+  const link = buildShareLink();
+  try{
+    await navigator.clipboard.writeText(link);
+    els.copyLink.textContent = "Copied ✅";
+    setTimeout(()=>els.copyLink.textContent="Copy shareable link",1200);
+  } catch(e){
+    prompt("Copy this link:", link);
+  }
+}
+
+buildCableOptions();
+applyFromQuery();
+calc();
+
+els.system.addEventListener('change', ()=>{ setSupplyDefault(); calc(); });
+['input','change'].forEach(evt=>{
+  els.supplyV.addEventListener(evt, calc);
+  els.currentA.addEventListener(evt, calc);
+  els.lengthM.addEventListener(evt, calc);
+  els.pf.addEventListener(evt, calc);
+  els.cable.addEventListener(evt, calc);
+  els.customPct.addEventListener(evt, calc);
+  els.allowPct.addEventListener(evt, ()=>{ syncAllowUI(); calc(); });
+});
+els.copyLink.addEventListener('click', copyShareLink);
+</script>
+</body>
+</html>
